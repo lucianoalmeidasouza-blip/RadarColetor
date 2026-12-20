@@ -1,38 +1,37 @@
 # RadarColetor
 
-Aplicativo Android nativo em Kotlin para desenvolver uma coleta responsável de sinais agregados de demanda de corridas.
+Protótipo Android nativo em Kotlin para testar captura de tela consentida e classificação experimental da plataforma exibida.
 
-## Objetivo
+## Versão atual: 0.2.0
 
-Construir uma ferramenta que ajude motoristas a observar tendências por região aproximada e faixa de horário, sem transformar dados pessoais ou financeiros em dados do Radar.
+- Aplicativo Android com controles para iniciar e encerrar a coleta.
+- Captura somente após autorização explícita do Android (MediaProjection).
+- Notificação persistente durante a sessão de captura.
+- OCR processado temporariamente em memória para reconhecer, de forma experimental, Uber ou 99.
+- Registro local privado somente de eventos de início/fim e categoria reconhecida com horário.
+- Nenhuma imagem, texto OCR bruto, coordenada GPS, endereço, valor de corrida, ganho, saldo, dívida, mensagem ou dado de passageiro é gravado ou transmitido.
 
-## Privacidade como requisito
+## Privacidade e limites
 
-O RadarColetor não deve coletar, armazenar ou transmitir:
-- nomes, telefones ou identificadores de passageiros;
-- endereços completos ou coordenadas precisas de embarque/desembarque;
-- saldos, ganhos, faturamento, dívidas ou informações bancárias;
-- credenciais, tokens ou dados de acesso às plataformas.
+A captura de tela é uma permissão ampla: durante uma sessão ativa, o Android pode fornecer imagens de qualquer aplicativo exibido. Use apenas em sessões próprias e autorizadas, mantenha telas pessoais fechadas e encerre a captura ao terminar.
 
-Qualquer captura de tela dependerá de autorização explícita do Android e de comando claro do motorista para iniciar e parar. O processamento deve ocorrer localmente, com minimização e descarte de conteúdo identificável antes de persistir sinais agregados.
+A classificação pode errar e não mede demanda, preço, origem, destino, localização ou qualidade de corrida. Esta versão não possui mapas de calor, GPS, backend, sincronização ou exportação. É um protótipo técnico, não um produto pronto para distribuição.
 
-## Estado desta versão
+## Compilar
 
-Este repositório está sendo inicializado. A captura, a extração de sinais e os mapas de calor ainda não estão implementados.
+O workflow GitHub Actions em `.github/workflows/android.yml` compila o APK de depuração usando JDK 17 e Gradle 8.11.1 em cada push para `main`, ou manualmente pela aba Actions.
 
-## Plano de desenvolvimento
+Quando o workflow terminar com sucesso, baixe o artefato `RadarColetor-debug-apk`, que contém `app-debug.apk`.
 
-1. Tela inicial com explicação de privacidade e controles de coleta.
-2. Captura opcional via MediaProjection, com consentimento do Android.
-3. Processamento local e descarte de conteúdo sensível.
-4. Agregação por região aproximada e faixa de horário.
-5. Visualização de tendências em mapas de calor.
-6. Testes automatizados e validação de segurança antes de qualquer distribuição.
+## Próximas etapas
 
-## Compilação
-
-O projeto será configurado para Android, Kotlin e JDK 17. A compilação contínua será executada pelo GitHub Actions.
+1. Confirmar build e instalação em aparelho Android real.
+2. Testar autorização, início, encerramento e liberação dos recursos de captura.
+3. Melhorar a classificação e criar testes para falsos positivos.
+4. Projetar agregação por região aproximada sem guardar coordenadas precisas.
+5. Implementar mapas de calor somente com dados agregados e sem conteúdo pessoal.
+6. Antes de qualquer piloto com terceiros, preparar consentimento, política de privacidade, retenção e exclusão e avaliar LGPD e termos das plataformas.
 
 ## Segurança
 
-Não use dados reais de passageiros ou informações financeiras em testes. Reporte vulnerabilidades por canal privado, evitando publicar dados pessoais em issues.
+Não use dados reais de passageiros ou informações financeiras em testes. Não inclua credenciais, tokens ou dados pessoais em issues ou commits.
