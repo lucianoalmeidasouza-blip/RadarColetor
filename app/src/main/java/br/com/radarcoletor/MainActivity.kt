@@ -94,6 +94,12 @@ class MainActivity : ComponentActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         stateReceiverRegistered = true
+
+        // The capture service may have started while this Activity was stopped
+        // by Android's screen-sharing chooser. Ask for its current state now.
+        startService(Intent(this, CaptureService::class.java).apply {
+            action = CaptureService.ACTION_QUERY_STATE
+        })
     }
 
     override fun onStop() {
