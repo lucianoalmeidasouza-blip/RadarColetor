@@ -36,6 +36,8 @@ class CaptureService : Service() {
     companion object {
         const val ACTION_START = "br.com.radarcoletor.START"
         const val ACTION_STOP = "br.com.radarcoletor.STOP"
+        const val ACTION_STATE_CHANGED = "br.com.radarcoletor.STATE_CHANGED"
+        const val EXTRA_ACTIVE = "captureActive"
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_RESULT_DATA = "resultData"
         private const val CHANNEL = "radar_capture"
@@ -119,7 +121,9 @@ class CaptureService : Service() {
                 null,
                 handler
             )
+            if (virtualDisplay == null) throw IllegalStateException("Não foi possível iniciar a captura da tela.")
             saveEvent(JSONObject().put("type", "session_started").put("at", now()))
+            publishState(active = true)
         } catch (_: Exception) {
             stopCollection()
         }
@@ -204,7 +208,14 @@ class CaptureService : Service() {
         worker = null
         handler = null
         stopForeground(STOP_FOREGROUND_REMOVE)
+        publishState(active = false)
         stopSelf()
+    }
+
+    private fun publishState(active: Boolean) {
+        sendBroadcast(Intent(ACTION_STATE_CHANGED)
+            .setPackage(packageName)
+            .putExtra(EXTRA_ACTIVE, active))
     }
 
     override fun onDestroy() {
