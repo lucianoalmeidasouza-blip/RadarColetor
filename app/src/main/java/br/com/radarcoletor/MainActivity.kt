@@ -2,7 +2,9 @@ package br.com.radarcoletor
 
 import android.Manifest
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +17,18 @@ import androidx.core.content.ContextCompat
 
 class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
+    private var stateReceiverRegistered = false
+
+    private val stateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            val active = intent?.getBooleanExtra(CaptureService.EXTRA_ACTIVE, false) ?: false
+            status.text = if (active) {
+                "Coleta ativa. Encerre quando terminar."
+            } else {
+                "Pronto. Nenhuma coleta está ativa."
+            }
+        }
+    }
 
     private val projectionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -26,7 +40,7 @@ class MainActivity : ComponentActivity() {
                 putExtra(CaptureService.EXTRA_RESULT_DATA, result.data)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
-            status.text = "Coleta ativa. Encerre quando terminar."
+            status.text = "Iniciando coleta autorizada..."
         } else {
             status.text = "Captura não autorizada. Nenhuma coleta iniciada."
         }
@@ -50,10 +64,10 @@ class MainActivity : ComponentActivity() {
         val stop = Button(this).apply {
             text = "ENCERRAR COLETA"
             setOnClickListener {
+                status.text = "Encerrando coleta..."
                 startService(Intent(this@MainActivity, CaptureService::class.java).apply {
                     action = CaptureService.ACTION_STOP
                 })
-                status.text = "Solicitação de encerramento enviada."
             }
         }
         val note = TextView(this).apply {
@@ -69,6 +83,25 @@ class MainActivity : ComponentActivity() {
             addView(stop)
             addView(note)
         })
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            stateReceiver,
+            IntentFilter(CaptureService.ACTION_STATE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        stateReceiverRegistered = true
+    }
+
+    override fun onStop() {
+        if (stateReceiverRegistered) {
+            unregisterReceiver(stateReceiver)
+            stateReceiverRegistered = false
+        }
+        super.onStop()
     }
 
     private fun requestPermissionsThenCapture() {
