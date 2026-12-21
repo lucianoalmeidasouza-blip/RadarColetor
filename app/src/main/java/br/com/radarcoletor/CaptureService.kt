@@ -54,6 +54,7 @@ class CaptureService : Service() {
     private var lastCaptureMs = 0L
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private var stopping = false
+    private var lastDetectedPlatform: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -94,6 +95,7 @@ class CaptureService : Service() {
 
     private fun beginCapture(resultCode: Int, data: Intent) {
         try {
+            lastDetectedPlatform = null
             worker = HandlerThread("RadarOCR").also { it.start() }
             handler = Handler(worker!!.looper)
             val metrics = DisplayMetrics()
@@ -156,7 +158,9 @@ class CaptureService : Service() {
                         Regex("\\b99\\b").containsMatchIn(text) -> "99"
                         else -> "unknown"
                     }
-                    if (platform != "unknown") {
+                    // Record only category changes, not every sampled frame.
+                    if (projection != null && platform != "unknown" && platform != lastDetectedPlatform) {
+                        lastDetectedPlatform = platform
                         saveEvent(JSONObject()
                             .put("type", "platform_screen_detected")
                             .put("platform", platform)
@@ -209,6 +213,7 @@ class CaptureService : Service() {
         imageReader = null
         val activeProjection = projection
         projection = null
+        lastDetectedPlatform = null
         if (!fromProjectionCallback) {
             try { activeProjection?.stop() } catch (_: Exception) {}
         }
