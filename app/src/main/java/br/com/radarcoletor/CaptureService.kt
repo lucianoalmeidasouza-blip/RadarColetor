@@ -36,6 +36,7 @@ class CaptureService : Service() {
     companion object {
         const val ACTION_START = "br.com.radarcoletor.START"
         const val ACTION_STOP = "br.com.radarcoletor.STOP"
+        const val ACTION_QUERY_STATE = "br.com.radarcoletor.QUERY_STATE"
         const val ACTION_STATE_CHANGED = "br.com.radarcoletor.STATE_CHANGED"
         const val EXTRA_ACTIVE = "captureActive"
         const val EXTRA_RESULT_CODE = "resultCode"
@@ -58,6 +59,12 @@ class CaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_QUERY_STATE -> {
+                // The Activity unregisters its receiver while Android's share chooser is open.
+                // When it returns, it queries the service instead of relying on a missed broadcast.
+                publishState(active = projection != null && virtualDisplay != null)
+                if (projection == null) stopSelf(startId)
+            }
             ACTION_STOP -> stopCollection()
             ACTION_START -> {
                 if (projection != null) return START_NOT_STICKY
@@ -69,7 +76,8 @@ class CaptureService : Service() {
                     intent.getParcelableExtra(EXTRA_RESULT_DATA)
                 }
                 if (data == null) {
-                    stopSelf()
+                    publishState(active = false)
+                    stopSelf(startId)
                     return START_NOT_STICKY
                 }
                 ServiceCompat.startForeground(
