@@ -6,9 +6,11 @@ import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -21,16 +23,14 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var diagnostics: TextView
+    private lateinit var uberCheck: CheckBox
+    private lateinit var ninetyNineCheck: CheckBox
     private var stateReceiverRegistered = false
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
             val active = intent?.getBooleanExtra(CaptureService.EXTRA_ACTIVE, false) ?: false
-            status.text = if (active) {
-                "Coleta ativa. Encerre quando terminar."
-            } else {
-                "Pronto. Nenhuma coleta está ativa."
-            }
+            status.text = if (active) "Coleta ativa para os aplicativos selecionados." else "Pronto. Nenhuma coleta está ativa."
             refreshDiagnostics()
         }
     }
@@ -39,13 +39,15 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val selected = selectedPlatforms()
             val serviceIntent = Intent(this, CaptureService::class.java).apply {
                 action = CaptureService.ACTION_START
                 putExtra(CaptureService.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(CaptureService.EXTRA_RESULT_DATA, result.data)
+                putStringArrayListExtra(CaptureService.EXTRA_SELECTED_PLATFORMS, ArrayList(selected))
             }
             ContextCompat.startForegroundService(this, serviceIntent)
-            status.text = "Iniciando coleta autorizada..."
+            status.text = "Iniciando coleta: ${selected.joinToString(" + ")}..."
         } else {
             status.text = "Captura não autorizada. Nenhuma coleta iniciada."
         }
@@ -55,16 +57,51 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) { requestScreenCapture() }
 
+    private val exportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/x-ndjson")
+    ) { uri: Uri? -> if (uri != null) exportLog(uri) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val prefs = getSharedPreferences("radar_settings", MODE_PRIVATE)
         status = TextView(this).apply {
             text = "Pronto. Nenhuma coleta está ativa."
             textSize = 18f
             setPadding(24, 32, 24, 24)
         }
+        val selectionTitle = TextView(this).apply {
+            text = "APLICATIVOS PARA MONITORAR"
+            textSize = 16f
+            setPadding(24, 16, 24, 4)
+        }
+        uberCheck = CheckBox(this).apply {
+            text = "Uber"
+            isChecked = prefs.getBoolean("collect_uber", true)
+        }
+        ninetyNineCheck = CheckBox(this).apply {
+            text = "99"
+            isChecked = prefs.getBoolean("collect_99", true)
+        }
+        val saveSelection = Button(this).apply {
+            text = "SALVAR SELEÇÃO"
+            setOnClickListener {
+                if (!uberCheck.isChecked && !ninetyNineCheck.isChecked) {
+                    status.text = "Selecione pelo menos um aplicativo."
+                } else {
+                    prefs.edit()
+                        .putBoolean("collect_uber", uberCheck.isChecked)
+                        .putBoolean("collect_99", ninetyNineCheck.isChecked)
+                        .apply()
+                    status.text = "Seleção salva: ${selectedPlatforms().joinToString(" + ")}."
+                }
+            }
+        }
         val start = Button(this).apply {
             text = "INICIAR COLETA AUTORIZADA"
-            setOnClickListener { requestPermissionsThenCapture() }
+            setOnClickListener {
+                if (selectedPlatforms().isEmpty()) status.text = "Selecione Uber, 99 ou ambos."
+                else requestPermissionsThenCapture()
+            }
         }
         val stop = Button(this).apply {
             text = "ENCERRAR COLETA"
@@ -75,8 +112,19 @@ class MainActivity : ComponentActivity() {
                 })
             }
         }
+        val export = Button(this).apply {
+            text = "EXPORTAR HISTÓRICO JSONL"
+            setOnClickListener {
+                val file = File(filesDir, "radar_coleta.jsonl")
+                if (!file.exists() || file.length() == 0L) {
+                    status.text = "Ainda não há registros para exportar."
+                } else {
+                    exportLauncher.launch("radar_coleta.jsonl")
+                }
+            }
+        }
         val note = TextView(this).apply {
-            text = "Protótipo experimental. A captura só começa após sua autorização no Android. O app não salva imagens, texto OCR, GPS, endereços, valores de corridas, ganhos, saldos, dívidas, mensagens ou dados de passageiros. Registra apenas categoria aproximada da plataforma e horário, no armazenamento privado do aparelho. A classificação pode errar. Use somente em sessões autorizadas e encerre a captura ao terminar."
+            text = "A coleta exige autorização explícita do Android. Marque Uber, 99 ou ambos; durante uma sessão, o app reconhece as categorias quando cada aplicativo aparece na tela. O Android não permite que esta captura MediaProjection leia simultaneamente duas telas independentes. O arquivo exportado contém somente eventos, categorias aproximadas e horários; nenhuma imagem ou texto OCR bruto é salvo. A classificação pode errar. Encerre a captura ao terminar."
             textSize = 14f
             setPadding(24, 16, 24, 16)
         }
@@ -92,8 +140,13 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(20, 30, 20, 20)
             addView(status)
+            addView(selectionTitle)
+            addView(uberCheck)
+            addView(ninetyNineCheck)
+            addView(saveSelection)
             addView(start)
             addView(stop)
+            addView(export)
             addView(note)
             addView(refresh)
             addView(diagnostics)
@@ -102,18 +155,38 @@ class MainActivity : ComponentActivity() {
         refreshDiagnostics()
     }
 
+    private fun selectedPlatforms(): List<String> = buildList {
+        if (uberCheck.isChecked) add("uber")
+        if (ninetyNineCheck.isChecked) add("99")
+    }
+
+    private fun exportLog(uri: Uri) {
+        val source = File(filesDir, "radar_coleta.jsonl")
+        if (!source.exists()) {
+            status.text = "Arquivo local não encontrado."
+            return
+        }
+        try {
+            val copied = contentResolver.openOutputStream(uri, "w")?.use { output ->
+                source.inputStream().use { input -> input.copyTo(output) }
+            } ?: throw IllegalStateException("Não foi possível abrir o destino escolhido.")
+            val exportedBytes = contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+            if (exportedBytes >= 0 && exportedBytes != source.length()) {
+                throw IllegalStateException("A conferência do tamanho da cópia falhou.")
+            }
+            status.text = "Exportação concluída. ${source.length()} bytes copiados. O original foi preservado."
+        } catch (e: Exception) {
+            status.text = "Falha ao exportar: ${e.localizedMessage ?: "erro desconhecido"}. O original foi preservado."
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         ContextCompat.registerReceiver(
-            this,
-            stateReceiver,
-            IntentFilter(CaptureService.ACTION_STATE_CHANGED),
+            this, stateReceiver, IntentFilter(CaptureService.ACTION_STATE_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         stateReceiverRegistered = true
-
-        // The capture service may have started while this Activity was stopped
-        // by Android's screen-sharing chooser. Ask for its current state now.
         startService(Intent(this, CaptureService::class.java).apply {
             action = CaptureService.ACTION_QUERY_STATE
         })
@@ -139,53 +212,33 @@ class MainActivity : ComponentActivity() {
             diagnostics.text = "DIAGNÓSTICO LOCAL\nNenhum registro encontrado ainda."
             return
         }
-
-        val events = file.readLines().mapNotNull { line ->
-            runCatching { JSONObject(line) }.getOrNull()
-        }
+        val events = file.readLines().mapNotNull { line -> runCatching { JSONObject(line) }.getOrNull() }
         val starts = events.count { it.optString("type") == "session_started" }
         val stops = events.count { it.optString("type") == "session_stopped" }
-        val uber = events.count {
-            it.optString("type") == "platform_screen_detected" && it.optString("platform") == "uber"
-        }
-        val ninetyNine = events.count {
-            it.optString("type") == "platform_screen_detected" && it.optString("platform") == "99"
-        }
+        val uber = events.count { it.optString("type") == "platform_screen_detected" && it.optString("platform") == "uber" }
+        val ninetyNine = events.count { it.optString("type") == "platform_screen_detected" && it.optString("platform") == "99" }
         val recent = events.takeLast(8).asReversed().joinToString("\n") { event ->
             val at = event.optString("at").replace("T", " ").take(19)
             val label = when (event.optString("type")) {
                 "session_started" -> "Coleta iniciada"
                 "session_stopped" -> "Coleta encerrada"
-                "platform_screen_detected" -> when (event.optString("platform")) {
-                    "uber" -> "Categoria reconhecida: Uber"
-                    "99" -> "Categoria reconhecida: 99"
-                    else -> "Categoria não identificada"
-                }
+                "platform_screen_detected" -> if (event.optString("platform") == "uber") "Categoria reconhecida: Uber" else "Categoria reconhecida: 99"
                 else -> "Evento"
             }
             "$at — $label"
         }
         diagnostics.text = buildString {
-            append("DIAGNÓSTICO LOCAL\n")
-            append("Inícios de coleta: $starts\n")
-            append("Encerramentos: $stops\n")
-            append("Reconhecimentos Uber: $uber\n")
-            append("Reconhecimentos 99: $ninetyNine\n")
-            append("Total de eventos: ${events.size}\n\n")
-            append("ÚLTIMOS REGISTROS\n")
+            append("DIAGNÓSTICO LOCAL\nInícios: $starts\nEncerramentos: $stops\nReconhecimentos Uber: $uber\nReconhecimentos 99: $ninetyNine\nTotal de eventos: ${events.size}\n\nÚLTIMOS REGISTROS\n")
             append(if (recent.isBlank()) "Nenhum evento." else recent)
-            append("\n\nSomente categorias aproximadas e horários. Nenhuma imagem ou texto OCR é exibido.")
+            append("\n\nSomente categorias aproximadas e horários.")
         }
     }
 
     private fun requestPermissionsThenCapture() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            requestScreenCapture()
-        }
+        ) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else requestScreenCapture()
     }
 
     private fun requestScreenCapture() {
