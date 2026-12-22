@@ -2,20 +2,20 @@
 
 Protótipo Android nativo em Kotlin para testar captura de tela consentida e classificação experimental da plataforma exibida.
 
-## Versão atual: 0.2.0
+## Versão atual: 0.3.0
 
 - Aplicativo Android com controles para iniciar e encerrar a coleta.
 - Captura somente após autorização explícita do Android (MediaProjection).
 - Notificação persistente durante a sessão de captura.
 - OCR processado temporariamente em memória para reconhecer, de forma experimental, Uber ou 99.
-- Registro local privado somente de eventos de início/fim e categoria reconhecida com horário.
+- Seleção persistente de Uber, 99 ou ambos para uma mesma sessão de monitoramento.\n- Registro local privado de início/fim, plataformas selecionadas e mudanças de categoria reconhecida com horário.\n- Exportação do histórico JSONL pelo seletor de documentos do Android; a cópia não apaga nem altera o arquivo original.
 - Nenhuma imagem, texto OCR bruto, coordenada GPS, endereço, valor de corrida, ganho, saldo, dívida, mensagem ou dado de passageiro é gravado ou transmitido.
 
 ## Privacidade e limites
 
 A captura de tela é uma permissão ampla: durante uma sessão ativa, o Android pode fornecer imagens de qualquer aplicativo exibido. Use apenas em sessões próprias e autorizadas, mantenha telas pessoais fechadas e encerre a captura ao terminar.
 
-A classificação pode errar e não mede demanda, preço, origem, destino, localização ou qualidade de corrida. Esta versão não possui mapas de calor, GPS, backend, sincronização ou exportação. É um protótipo técnico, não um produto pronto para distribuição.
+A classificação pode errar e não mede demanda, preço, origem, destino, localização ou qualidade de corrida. Esta versão não possui mapas de calor, GPS, backend ou sincronização automática. A seleção de Uber + 99 significa monitorar as duas categorias ao longo da mesma sessão, conforme cada app aparece na tela; MediaProjection não captura duas telas independentes simultaneamente. É um protótipo técnico, não um produto pronto para distribuição.
 
 ## Compilar
 
