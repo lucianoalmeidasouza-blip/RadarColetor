@@ -25,6 +25,7 @@ import androidx.core.app.ServiceCompat
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -41,6 +42,7 @@ class CaptureService : Service() {
         const val EXTRA_ACTIVE = "captureActive"
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_RESULT_DATA = "resultData"
+        const val EXTRA_SELECTED_PLATFORMS = "selectedPlatforms"
         private const val CHANNEL = "radar_capture"
         private const val NOTIFICATION_ID = 410
     }
@@ -55,14 +57,13 @@ class CaptureService : Service() {
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private var stopping = false
     private var lastDetectedPlatform: String? = null
+    private var selectedPlatforms: Set<String> = setOf("uber", "99")
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_QUERY_STATE -> {
-                // The Activity unregisters its receiver while Android's share chooser is open.
-                // When it returns, it queries the service instead of relying on a missed broadcast.
                 publishState(active = projection != null && virtualDisplay != null)
                 if (projection == null) stopSelf(startId)
             }
@@ -81,12 +82,11 @@ class CaptureService : Service() {
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
-                ServiceCompat.startForeground(
-                    this,
-                    NOTIFICATION_ID,
-                    notification(),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                )
+                selectedPlatforms = intent.getStringArrayListExtra(EXTRA_SELECTED_PLATFORMS)
+                    ?.filter { it == "uber" || it == "99" }?.toSet()
+                    ?.takeIf { it.isNotEmpty() } ?: setOf("uber", "99")
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
                 beginCapture(code, data)
             }
         }
@@ -95,44 +95,34 @@ class CaptureService : Service() {
 
     private fun beginCapture(resultCode: Int, data: Intent) {
         try {
+            stopping = false
             lastDetectedPlatform = null
             worker = HandlerThread("RadarOCR").also { it.start() }
             handler = Handler(worker!!.looper)
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-
-            imageReader = ImageReader.newInstance(
-                metrics.widthPixels, metrics.heightPixels, PixelFormat.RGBA_8888, 2
-            )
+            imageReader = ImageReader.newInstance(metrics.widthPixels, metrics.heightPixels, PixelFormat.RGBA_8888, 2)
             imageReader?.setOnImageAvailableListener({ reader ->
                 val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
                 val nowMs = SystemClock.elapsedRealtime()
-                if (nowMs - lastCaptureMs < 2_000L) {
-                    image.close()
-                } else {
+                if (nowMs - lastCaptureMs < 2_000L) image.close()
+                else {
                     lastCaptureMs = nowMs
                     processImage(image)
                 }
             }, handler)
-
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, data)
             projection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() { stopCollection(fromProjectionCallback = true) }
             }, handler)
-            virtualDisplay = projection?.createVirtualDisplay(
-                "RadarColetorDisplay",
-                metrics.widthPixels,
-                metrics.heightPixels,
-                metrics.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                imageReader?.surface,
-                null,
-                handler
-            )
+            virtualDisplay = projection?.createVirtualDisplay("RadarColetorDisplay",
+                metrics.widthPixels, metrics.heightPixels, metrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader?.surface, null, handler)
             if (virtualDisplay == null) throw IllegalStateException("Não foi possível iniciar a captura da tela.")
-            saveEvent(JSONObject().put("type", "session_started").put("at", now()))
+            saveEvent(JSONObject().put("type", "session_started").put("at", now())
+                .put("platforms_selected", JSONArray(selectedPlatforms.sorted())))
             publishState(active = true)
         } catch (_: Exception) {
             stopCollection()
@@ -151,20 +141,16 @@ class CaptureService : Service() {
             image.close()
             recognizer.process(InputImage.fromBitmap(frameBitmap, 0))
                 .addOnSuccessListener { result ->
-                    // OCR text stays in memory and is never written to disk or transmitted.
                     val text = result.text.lowercase(Locale.ROOT)
                     val platform = when {
                         text.contains("uber") -> "uber"
                         Regex("\\b99\\b").containsMatchIn(text) -> "99"
                         else -> "unknown"
                     }
-                    // Record only category changes, not every sampled frame.
-                    if (projection != null && platform != "unknown" && platform != lastDetectedPlatform) {
+                    if (projection != null && platform in selectedPlatforms && platform != lastDetectedPlatform) {
                         lastDetectedPlatform = platform
-                        saveEvent(JSONObject()
-                            .put("type", "platform_screen_detected")
-                            .put("platform", platform)
-                            .put("at", now()))
+                        saveEvent(JSONObject().put("type", "platform_screen_detected")
+                            .put("platform", platform).put("at", now()))
                     }
                 }
                 .addOnCompleteListener {
@@ -179,34 +165,26 @@ class CaptureService : Service() {
     }
 
     private fun saveEvent(event: JSONObject) {
-        try {
-            File(filesDir, "radar_coleta.jsonl").appendText(event.toString() + "\n")
-        } catch (_: Exception) {
-            // Keep capture alive if local event storage fails.
-        }
+        try { File(filesDir, "radar_coleta.jsonl").appendText(event.toString() + "\n") }
+        catch (_: Exception) { /* Keep capture alive if local event storage fails. */ }
     }
 
-    private fun now(): String = SimpleDateFormat(
-        "yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US
-    ).format(Date())
+    private fun now(): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).format(Date())
 
     private fun notification(): Notification {
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Coleta do Radar", NotificationManager.IMPORTANCE_LOW)
-        )
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Coleta do Radar", NotificationManager.IMPORTANCE_LOW))
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentTitle("Radar Motorista está ativo")
-            .setContentText("Captura autorizada em andamento. Encerre pelo aplicativo ou Android.")
-            .setOngoing(true)
-            .build()
+            .setContentText("Captura autorizada: ${selectedPlatforms.joinToString(" + ")}. Encerre pelo aplicativo ou Android.")
+            .setOngoing(true).build()
     }
 
     private fun stopCollection(fromProjectionCallback: Boolean = false) {
         if (stopping) return
         stopping = true
-        saveEvent(JSONObject().put("type", "session_stopped").put("at", now()))
+        if (projection != null) saveEvent(JSONObject().put("type", "session_stopped").put("at", now()))
         virtualDisplay?.release()
         virtualDisplay = null
         imageReader?.close()
@@ -214,9 +192,7 @@ class CaptureService : Service() {
         val activeProjection = projection
         projection = null
         lastDetectedPlatform = null
-        if (!fromProjectionCallback) {
-            try { activeProjection?.stop() } catch (_: Exception) {}
-        }
+        if (!fromProjectionCallback) try { activeProjection?.stop() } catch (_: Exception) {}
         worker?.quitSafely()
         worker = null
         handler = null
@@ -226,9 +202,7 @@ class CaptureService : Service() {
     }
 
     private fun publishState(active: Boolean) {
-        sendBroadcast(Intent(ACTION_STATE_CHANGED)
-            .setPackage(packageName)
-            .putExtra(EXTRA_ACTIVE, active))
+        sendBroadcast(Intent(ACTION_STATE_CHANGED).setPackage(packageName).putExtra(EXTRA_ACTIVE, active))
     }
 
     override fun onDestroy() {
