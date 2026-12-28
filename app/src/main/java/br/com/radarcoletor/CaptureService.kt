@@ -172,13 +172,13 @@ class CaptureService : Service() {
     }
 
     private fun recordOffer(text: String) {
-        val money = Regex("r\\$\\s*(\\d{1,4}[,.]\\d{2})")
+        val money = Regex("r\\$\\s*(\\d{1,4}(?:[,.]\\d{2})?)(?![\\d,.])")
         val legs = Regex("(\\d+)\\s*min(?:utos?)?\\s*\\(?\\s*(\\d+(?:[,.]\\d+)?)\\s*(km|m)\\b")
         val anchors = money.findAll(text).filter { m ->
             val lineStart = text.lastIndexOf('\n', m.range.first - 1) + 1
             val prefix = text.substring(lineStart, m.range.first).trim()
             val tail = text.substring(m.range.last + 1).trimStart()
-            prefix.isEmpty() && !tail.startsWith("/km")
+            prefix.isEmpty() && !tail.startsWith("/km") && !tail.startsWith("tarifa")
         }.toList()
         for ((i, anchor) in anchors.withIndex()) {
             val finish = anchors.getOrNull(i + 1)?.range?.first ?: text.length
@@ -186,8 +186,8 @@ class CaptureService : Service() {
             val begin = maxOf(previous, text.lastIndexOf('\n', anchor.range.first - 1).let { p -> if (p > 0) text.lastIndexOf('\n', p - 1) + 1 else 0 })
             val block = text.substring(begin, finish)
             val platform = when {
-                block.contains("exclusivo") || block.contains("tenho interesse") || block.contains("aceitar") -> "uber"
-                block.contains("taxa99") || block.contains("perfil premium") || block.contains("perfil essencial") -> "99"
+                block.contains("exclusivo") || block.contains("tenho interesse") || block.contains("uberx") || block.contains("priority") -> "uber"
+                block.contains("taxa99") || block.contains("perfil premium") || block.contains("perfil essencial") || block.contains("pop nova") -> "99"
                 else -> continue
             }
             if (platform !in selectedPlatforms) continue
@@ -222,7 +222,7 @@ class CaptureService : Service() {
                 .put("estimated_brl_per_hour", fare * 60 / duration)
                 .put("confidence", "unverified_layout")
             Regex("(\\d+)\\s*parada").find(block)?.let { event.put("stops", it.groupValues[1].toInt()) }
-            Regex("(\\d+[,.]\\d+)\\s*x|x\\s*(\\d+[,.]\\d+)").find(block)?.let {
+            Regex("(?:^|\\s)(\\d+(?:[,.]\\d+)?)\\s*x\\b|\\bx\\s*(\\d+(?:[,.]\\d+)?)").find(block)?.let {
                 event.put("multiplier", it.groupValues.drop(1).first { v -> v.isNotEmpty() }.replace(',', '.').toDouble())
             }
             saveEvent(event)
