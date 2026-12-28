@@ -156,7 +156,7 @@ class CaptureService : Service() {
                         saveEvent(JSONObject().put("type", "platform_screen_detected")
                             .put("platform", platform).put("at", now()))
                     }
-                    if (projection != null && platform in selectedPlatforms) recordOffer(platform, text)
+                    if (projection != null) recordOffer(text)
                     frames++
                     if (projection != null && frames % 30 == 0) saveEvent(JSONObject().put("type", "capture_health").put("at", now()).put("frames", frames).put("offers", offers))
                 }
@@ -171,7 +171,7 @@ class CaptureService : Service() {
         }
     }
 
-    private fun recordOffer(platform: String, text: String) {
+    private fun recordOffer(text: String) {
         val money = Regex("r\\$\\s*(\\d{1,4}[,.]\\d{2})")
         val legs = Regex("(\\d+)\\s*min(?:utos?)?\\s*\\(?\\s*(\\d+(?:[,.]\\d+)?)\\s*(km|m)\\b")
         val anchors = money.findAll(text).filter { m ->
@@ -182,8 +182,15 @@ class CaptureService : Service() {
         }.toList()
         for ((i, anchor) in anchors.withIndex()) {
             val finish = anchors.getOrNull(i + 1)?.range?.first ?: text.length
-            val begin = if (i == 0) 0 else anchor.range.first
+            val previous = anchors.getOrNull(i - 1)?.range?.last?.plus(1) ?: 0
+            val begin = maxOf(previous, text.lastIndexOf('\n', anchor.range.first - 1).let { p -> if (p > 0) text.lastIndexOf('\n', p - 1) + 1 else 0 })
             val block = text.substring(begin, finish)
+            val platform = when {
+                block.contains("exclusivo") || block.contains("tenho interesse") || block.contains("aceitar") -> "uber"
+                block.contains("taxa99") || block.contains("perfil premium") || block.contains("perfil essencial") -> "99"
+                else -> continue
+            }
+            if (platform !in selectedPlatforms) continue
             val fare = anchor.groupValues[1].replace(',', '.').toDoubleOrNull() ?: continue
             val matches = legs.findAll(block).toList()
             if (matches.size != 2 || fare <= 0) continue
@@ -196,14 +203,15 @@ class CaptureService : Service() {
                 platform == "uber" && block.contains("exclusivo") -> "direct"
                 platform == "uber" && block.contains("tenho interesse") -> "collective"
                 platform == "99" && (block.contains("prioritário") || block.contains("prioritario")) -> "direct"
-                platform == "99" && (text.contains("solicitações") || block.contains("escolher") || block.contains("taxa99")) -> "collective"
+                platform == "99" && (block.contains("solicitações") || block.contains("escolher")) -> "collective"
                 else -> "unknown"
             }
             val elapsed = SystemClock.elapsedRealtime()
-            val key = listOf(platform, fare, distances[1], minutes[1], block.substring(matches[0].range.last + 1, matches[1].range.first).trim().hashCode()).toString()
+            val key = listOf(platform, kotlin.math.round(fare * 100).toInt(), kotlin.math.round(distances[0] * 1000).toInt(), kotlin.math.round(distances[1] * 1000).toInt(), minutes[0], minutes[1]).toString()
             recentOffers.entries.removeAll { elapsed - it.value > 90_000L }
-            if (recentOffers.containsKey(key)) continue
-            val event = JSONObject().put("type", "offer_candidate").put("schema_version", 3)
+            if (recentOffers.containsKey(key)) { recentOffers[key] = elapsed; continue }
+            val event = JSONObject().put("type", "offer_candidate").put("schema_version", 4)
+                .put("offer_id", java.util.UUID.randomUUID().toString())
                 .put("platform", platform).put("at", now()).put("fare_brl", fare)
                 .put("offer_mode", mode).put("distance_candidates_km", JSONArray(distances))
                 .put("duration_candidates_min", JSONArray(minutes))
