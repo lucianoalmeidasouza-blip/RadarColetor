@@ -54,6 +54,8 @@ class CaptureService : Service() {
     private var handler: Handler? = null
     private val busy = AtomicBoolean(false)
     private var lastCaptureMs = 0L
+    private var lastOfferKey = ""
+    private var lastOfferMs = 0L
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private var stopping = false
     private var lastDetectedPlatform: String? = null
@@ -106,7 +108,7 @@ class CaptureService : Service() {
             imageReader?.setOnImageAvailableListener({ reader ->
                 val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
                 val nowMs = SystemClock.elapsedRealtime()
-                if (nowMs - lastCaptureMs < 2_000L) image.close()
+                if (nowMs - lastCaptureMs < 750L) image.close()
                 else {
                     lastCaptureMs = nowMs
                     processImage(image)
@@ -152,6 +154,7 @@ class CaptureService : Service() {
                         saveEvent(JSONObject().put("type", "platform_screen_detected")
                             .put("platform", platform).put("at", now()))
                     }
+                    if (projection != null && platform in selectedPlatforms) recordOffer(platform, text)
                 }
                 .addOnCompleteListener {
                     frameBitmap.recycle()
@@ -164,9 +167,34 @@ class CaptureService : Service() {
         }
     }
 
+    private fun recordOffer(platform: String, text: String) {
+        if (!Regex("\\b(aceitar|recusar|solicitação|nova corrida|nova viagem)\\b").containsMatchIn(text)) return
+        val prices = Regex("r\\$\\s*(\\d{1,4},\\d{2})").findAll(text).mapNotNull { it.groupValues[1].replace(',', '.').toDoubleOrNull() }.toList()
+        if (prices.size != 1 || prices[0] <= 0) return
+        val distances = Regex("(\\d+(?:[,.]\\d+)?)\\s*km\\b").findAll(text).mapNotNull { it.groupValues[1].replace(',', '.').toDoubleOrNull() }.toList()
+        val minutes = Regex("(\\d+)\\s*min\\b").findAll(text).mapNotNull { it.groupValues[1].toIntOrNull() }.toList()
+        if (distances.size != 2 || minutes.size != 2) return
+        val km = distances.sum()
+        val duration = minutes.sum()
+        if (km <= 0 || duration <= 0) return
+        val key = listOf(platform, prices[0], distances, minutes).toString()
+        val elapsed = SystemClock.elapsedRealtime()
+        if (key == lastOfferKey && elapsed - lastOfferMs < 90_000L) return
+        saveEvent(JSONObject().put("type", "offer_candidate").put("schema_version", 2)
+            .put("platform", platform).put("at", now()).put("fare_brl", prices[0])
+            .put("distance_candidates_km", JSONArray(distances)).put("duration_candidates_min", JSONArray(minutes))
+            .put("total_candidate_km", km).put("total_candidate_min", duration)
+            .put("estimated_brl_per_km", prices[0] / km)
+            .put("estimated_brl_per_hour", prices[0] * 60 / duration)
+            .put("confidence", "unverified_layout"))
+        lastOfferKey = key
+        lastOfferMs = elapsed
+    }
+
+    @Synchronized
     private fun saveEvent(event: JSONObject) {
         try { File(filesDir, "radar_coleta.jsonl").appendText(event.toString() + "\n") }
-        catch (_: Exception) { /* Keep capture alive if local event storage fails. */ }
+        catch (e: Exception) { android.util.Log.e("RadarCollect", "Falha na gravação local", e) }
     }
 
     private fun now(): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).format(Date())
