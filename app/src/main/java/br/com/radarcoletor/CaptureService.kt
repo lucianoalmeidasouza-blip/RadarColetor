@@ -146,8 +146,9 @@ class CaptureService : Service() {
                 .addOnSuccessListener { result ->
                     val text = result.text.lowercase(Locale.ROOT)
                     val platform = when {
-                        Regex("\\b(uberx|uber|comfort|black|exclusivo)\\b").containsMatchIn(text) -> "uber"
+                        Regex("\\b(uberx|comfort|exclusivo|tenho interesse|priority)\\b").containsMatchIn(text) -> "uber"
                         Regex("\\b(99|taxa99|prioritário|prioritario|pop nova|perfil premium|perfil essencial|solicitações)\\b").containsMatchIn(text) -> "99"
+                        Regex("\\buber\\b").containsMatchIn(text) -> "uber"
                         else -> "unknown"
                     }
                     if (projection != null && platform in selectedPlatforms && platform != lastDetectedPlatform) {
@@ -193,12 +194,13 @@ class CaptureService : Service() {
             if (km <= 0 || duration <= 0) continue
             val mode = when {
                 platform == "uber" && block.contains("exclusivo") -> "direct"
+                platform == "uber" && block.contains("tenho interesse") -> "collective"
                 platform == "99" && (block.contains("prioritário") || block.contains("prioritario")) -> "direct"
-                platform == "99" && (text.contains("solicitações") || block.contains("escolher")) -> "collective"
+                platform == "99" && (text.contains("solicitações") || block.contains("escolher") || block.contains("taxa99")) -> "collective"
                 else -> "unknown"
             }
             val elapsed = SystemClock.elapsedRealtime()
-            val key = listOf(platform, fare, distances[1], minutes[1]).toString()
+            val key = listOf(platform, fare, distances[1], minutes[1], block.substring(matches[0].range.last + 1, matches[1].range.first).trim().hashCode()).toString()
             recentOffers.entries.removeAll { elapsed - it.value > 90_000L }
             if (recentOffers.containsKey(key)) continue
             val event = JSONObject().put("type", "offer_candidate").put("schema_version", 3)
