@@ -54,8 +54,9 @@ class CaptureService : Service() {
     private var handler: Handler? = null
     private val busy = AtomicBoolean(false)
     private var lastCaptureMs = 0L
-    private var lastOfferKey = ""
-    private var lastOfferMs = 0L
+    private val recentOffers = linkedMapOf<String, Long>()
+    private var frames = 0
+    private var offers = 0
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private var stopping = false
     private var lastDetectedPlatform: String? = null
@@ -145,8 +146,8 @@ class CaptureService : Service() {
                 .addOnSuccessListener { result ->
                     val text = result.text.lowercase(Locale.ROOT)
                     val platform = when {
-                        text.contains("uber") -> "uber"
-                        Regex("\\b99\\b").containsMatchIn(text) -> "99"
+                        Regex("\\b(uberx|uber|comfort|black|exclusivo)\\b").containsMatchIn(text) -> "uber"
+                        Regex("\\b(99|taxa99|prioritário|prioritario|pop nova|perfil premium|perfil essencial|solicitações)\\b").containsMatchIn(text) -> "99"
                         else -> "unknown"
                     }
                     if (projection != null && platform in selectedPlatforms && platform != lastDetectedPlatform) {
@@ -155,6 +156,8 @@ class CaptureService : Service() {
                             .put("platform", platform).put("at", now()))
                     }
                     if (projection != null && platform in selectedPlatforms) recordOffer(platform, text)
+                    frames++
+                    if (projection != null && frames % 30 == 0) saveEvent(JSONObject().put("type", "capture_health").put("at", now()).put("frames", frames).put("offers", offers))
                 }
                 .addOnCompleteListener {
                     frameBitmap.recycle()
@@ -168,27 +171,52 @@ class CaptureService : Service() {
     }
 
     private fun recordOffer(platform: String, text: String) {
-        if (!Regex("\\b(aceitar|recusar|solicitação|nova corrida|nova viagem)\\b").containsMatchIn(text)) return
-        val prices = Regex("r\\$\\s*(\\d{1,4},\\d{2})").findAll(text).mapNotNull { it.groupValues[1].replace(',', '.').toDoubleOrNull() }.toList()
-        if (prices.size != 1 || prices[0] <= 0) return
-        val distances = Regex("(\\d+(?:[,.]\\d+)?)\\s*km\\b").findAll(text).mapNotNull { it.groupValues[1].replace(',', '.').toDoubleOrNull() }.toList()
-        val minutes = Regex("(\\d+)\\s*min\\b").findAll(text).mapNotNull { it.groupValues[1].toIntOrNull() }.toList()
-        if (distances.size != 2 || minutes.size != 2) return
-        val km = distances.sum()
-        val duration = minutes.sum()
-        if (km <= 0 || duration <= 0) return
-        val key = listOf(platform, prices[0], distances, minutes).toString()
-        val elapsed = SystemClock.elapsedRealtime()
-        if (key == lastOfferKey && elapsed - lastOfferMs < 90_000L) return
-        saveEvent(JSONObject().put("type", "offer_candidate").put("schema_version", 2)
-            .put("platform", platform).put("at", now()).put("fare_brl", prices[0])
-            .put("distance_candidates_km", JSONArray(distances)).put("duration_candidates_min", JSONArray(minutes))
-            .put("total_candidate_km", km).put("total_candidate_min", duration)
-            .put("estimated_brl_per_km", prices[0] / km)
-            .put("estimated_brl_per_hour", prices[0] * 60 / duration)
-            .put("confidence", "unverified_layout"))
-        lastOfferKey = key
-        lastOfferMs = elapsed
+        val money = Regex("r\\$\\s*(\\d{1,4}[,.]\\d{2})")
+        val legs = Regex("(\\d+)\\s*min(?:utos?)?\\s*\\(?\\s*(\\d+(?:[,.]\\d+)?)\\s*(km|m)\\b")
+        val anchors = money.findAll(text).filter { m ->
+            val lineStart = text.lastIndexOf('\n', m.range.first - 1) + 1
+            val prefix = text.substring(lineStart, m.range.first).trim()
+            val tail = text.substring(m.range.last + 1).trimStart()
+            prefix.isEmpty() && !tail.startsWith("/km")
+        }.toList()
+        for ((i, anchor) in anchors.withIndex()) {
+            val finish = anchors.getOrNull(i + 1)?.range?.first ?: text.length
+            val begin = if (i == 0) 0 else anchor.range.first
+            val block = text.substring(begin, finish)
+            val fare = anchor.groupValues[1].replace(',', '.').toDoubleOrNull() ?: continue
+            val matches = legs.findAll(block).toList()
+            if (matches.size != 2 || fare <= 0) continue
+            val distances = matches.map { m -> m.groupValues[2].replace(',', '.').toDouble() / if (m.groupValues[3] == "m") 1000.0 else 1.0 }
+            val minutes = matches.map { it.groupValues[1].toInt() }
+            val km = distances.sum()
+            val duration = minutes.sum()
+            if (km <= 0 || duration <= 0) continue
+            val mode = when {
+                platform == "uber" && block.contains("exclusivo") -> "direct"
+                platform == "99" && (block.contains("prioritário") || block.contains("prioritario")) -> "direct"
+                platform == "99" && (text.contains("solicitações") || block.contains("escolher")) -> "collective"
+                else -> "unknown"
+            }
+            val elapsed = SystemClock.elapsedRealtime()
+            val key = listOf(platform, fare, distances[1], minutes[1]).toString()
+            recentOffers.entries.removeAll { elapsed - it.value > 90_000L }
+            if (recentOffers.containsKey(key)) continue
+            val event = JSONObject().put("type", "offer_candidate").put("schema_version", 3)
+                .put("platform", platform).put("at", now()).put("fare_brl", fare)
+                .put("offer_mode", mode).put("distance_candidates_km", JSONArray(distances))
+                .put("duration_candidates_min", JSONArray(minutes))
+                .put("total_candidate_km", km).put("total_candidate_min", duration)
+                .put("estimated_brl_per_km", fare / km)
+                .put("estimated_brl_per_hour", fare * 60 / duration)
+                .put("confidence", "unverified_layout")
+            Regex("(\\d+)\\s*parada").find(block)?.let { event.put("stops", it.groupValues[1].toInt()) }
+            Regex("(\\d+[,.]\\d+)\\s*x|x\\s*(\\d+[,.]\\d+)").find(block)?.let {
+                event.put("multiplier", it.groupValues.drop(1).first { v -> v.isNotEmpty() }.replace(',', '.').toDouble())
+            }
+            saveEvent(event)
+            recentOffers[key] = elapsed
+            offers++
+        }
     }
 
     @Synchronized
