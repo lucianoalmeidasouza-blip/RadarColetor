@@ -198,6 +198,8 @@ class CaptureService : Service() {
             val minutes = matches.map { it.groupValues[1].toInt() }
             val km = distances.sum()
             val duration = minutes.sum()
+            val shownRate = Regex("r\\$\\s*(\\d+[,.]\\d{2})\\s*/\\s*km").find(block)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+            if (shownRate != null && km > 0 && kotlin.math.abs(fare / km - shownRate) > 0.15) continue
             if (km <= 0 || duration <= 0) continue
             val mode = when {
                 platform == "uber" && block.contains("exclusivo") -> "direct"
