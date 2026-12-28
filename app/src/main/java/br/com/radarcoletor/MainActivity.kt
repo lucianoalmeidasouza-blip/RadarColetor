@@ -139,7 +139,7 @@ class MainActivity : ComponentActivity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(20, 30, 20, 20)
-            addView(TextView(this@MainActivity).apply { text = "RADAR / COLETOR  0.4.2"; textSize = 26f; setPadding(24, 40, 24, 12) })
+            addView(TextView(this@MainActivity).apply { text = "RADAR / COLETOR  0.4.4"; textSize = 26f; setPadding(24, 40, 24, 12) })
             addView(status)
             addView(selectionTitle)
             addView(uberCheck)
@@ -189,10 +189,10 @@ class MainActivity : ComponentActivity() {
                 source.inputStream().use { input -> input.copyTo(output) }
             } ?: throw IllegalStateException("Não foi possível abrir o destino escolhido.")
             val exportedBytes = contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
-            if (exportedBytes >= 0 && exportedBytes != source.length()) {
+            if (exportedBytes >= 0 && exportedBytes != copied) {
                 throw IllegalStateException("A conferência do tamanho da cópia falhou.")
             }
-            status.text = "Exportação concluída. ${source.length()} bytes copiados. O original foi preservado."
+            status.text = "Exportação concluída. ${copied} bytes copiados. O original foi preservado."
         } catch (e: Exception) {
             status.text = "Falha ao exportar: ${e.localizedMessage ?: "erro desconhecido"}. O original foi preservado."
         }
