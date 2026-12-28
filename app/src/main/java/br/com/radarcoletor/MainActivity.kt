@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val note = TextView(this).apply {
-            text = "A coleta exige autorização explícita do Android. Marque Uber, 99 ou ambos; durante uma sessão, o app reconhece as categorias quando cada aplicativo aparece na tela. O Android não permite que esta captura MediaProjection leia simultaneamente duas telas independentes. O arquivo exportado contém somente eventos, categorias aproximadas e horários; nenhuma imagem ou texto OCR bruto é salvo. A classificação pode errar. Encerre a captura ao terminar."
+            text = "A coleta exige autorização explícita do Android. Marque Uber, 99 ou ambos; durante uma sessão, o app reconhece as categorias quando cada aplicativo aparece na tela. O Android não permite que esta captura MediaProjection leia simultaneamente duas telas independentes. O arquivo exportado contém eventos e métricas aproximadas das ofertas, sem endereços ou identificadores de passageiros; nenhuma imagem ou texto OCR bruto é salvo. A classificação pode errar. Encerre a captura ao terminar."
             textSize = 14f
             setPadding(24, 16, 24, 16)
         }
@@ -139,6 +139,7 @@ class MainActivity : ComponentActivity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(20, 30, 20, 20)
+            addView(TextView(this@MainActivity).apply { text = "RADAR / COLETOR  0.4.2"; textSize = 26f; setPadding(24, 40, 24, 12) })
             addView(status)
             addView(selectionTitle)
             addView(uberCheck)
@@ -151,7 +152,24 @@ class MainActivity : ComponentActivity() {
             addView(refresh)
             addView(diagnostics)
         }
-        setContentView(ScrollView(this).apply { addView(content) })
+        content.setBackgroundColor(android.graphics.Color.rgb(12, 15, 19))
+        for (i in 0 until content.childCount) {
+            val view = content.getChildAt(i)
+            if (view is TextView) view.setTextColor(android.graphics.Color.WHITE)
+            if (view is Button && view !is CheckBox) {
+                val shape = android.graphics.drawable.GradientDrawable()
+                shape.cornerRadius = 18f
+                shape.setColor(android.graphics.Color.rgb(34, 49, 64))
+                view.background = shape
+                val params = LinearLayout.LayoutParams(-1, -2)
+                params.setMargins(0, 8, 0, 8)
+                view.layoutParams = params
+                view.setPadding(16, 20, 16, 20)
+            }
+        }
+        window.statusBarColor = android.graphics.Color.BLACK
+        window.navigationBarColor = android.graphics.Color.BLACK
+        setContentView(ScrollView(this).apply { setBackgroundColor(android.graphics.Color.BLACK); addView(content) })
         refreshDiagnostics()
     }
 
@@ -217,9 +235,16 @@ class MainActivity : ComponentActivity() {
         val stops = events.count { it.optString("type") == "session_stopped" }
         val uber = events.count { it.optString("type") == "platform_screen_detected" && it.optString("platform") == "uber" }
         val ninetyNine = events.count { it.optString("type") == "platform_screen_detected" && it.optString("platform") == "99" }
+        val offers = events.filter { it.optString("type") == "offer_candidate" }
+        val offerSummary = listOf("uber", "99").joinToString("\n") { platform ->
+            val group = offers.filter { it.optString("platform") == platform }
+            "$platform: ${group.size} ofertas | diretas: ${group.count { it.optString("offer_mode") == "direct" }} | coletivas: ${group.count { it.optString("offer_mode") == "collective" }} | incertas: ${group.count { it.optString("offer_mode") == "unknown" }}"
+        }
         val recent = events.takeLast(8).asReversed().joinToString("\n") { event ->
             val at = event.optString("at").replace("T", " ").take(19)
             val label = when (event.optString("type")) {
+                "offer_candidate" -> "Oferta ${event.optString("platform")} — ${event.optString("offer_mode")}"
+                "capture_health" -> "OCR: ${event.optInt("frames")} quadros"
                 "session_started" -> "Coleta iniciada"
                 "session_stopped" -> "Coleta encerrada"
                 "platform_screen_detected" -> if (event.optString("platform") == "uber") "Categoria reconhecida: Uber" else "Categoria reconhecida: 99"
@@ -228,9 +253,10 @@ class MainActivity : ComponentActivity() {
             "$at — $label"
         }
         diagnostics.text = buildString {
+            append("OFERTAS DETECTADAS (candidatas)\n$offerSummary\n\n")
             append("DIAGNÓSTICO LOCAL\nInícios: $starts\nEncerramentos: $stops\nReconhecimentos Uber: $uber\nReconhecimentos 99: $ninetyNine\nTotal de eventos: ${events.size}\n\nÚLTIMOS REGISTROS\n")
             append(if (recent.isBlank()) "Nenhum evento." else recent)
-            append("\n\nSomente categorias aproximadas e horários.")
+            append("\n\nMétricas experimentais, sujeitas a erros de OCR.")
         }
     }
 
